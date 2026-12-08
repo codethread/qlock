@@ -17,4 +17,13 @@ minimumReleaseAgeExcludes = [
 	"@botlake/extension-work-agents",
 	"@botlake/extension-ui",
 	"@botlake/native-session",
+	"@botlake/extension-cron",
+	"@botlake/extension-diary",
+	"@botlake/extension-work-auto-bot",
+	"@botlake/extension-workflow",
+	"@codethread/cli-changelog",
+	"@codethread/skillbox",
+	"@codethread/tstl-fn",
+	"@codethread/tstl-result",
+	"@codethread/tstl-validate",
 ]
