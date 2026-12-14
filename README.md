@@ -27,7 +27,7 @@ bun run install:bin
 qlock --help
 ```
 
-`mise run` (also available as `mise run bootstrap`) selects the exact Bun version, installs the root workspace from its frozen lockfile, generates `CHANGELOG.md` from `changelog.json`, and builds qlock. Re-running it is safe. To perform those build steps directly, use `bun install --frozen-lockfile`, `bun run changelog:generate`, and `bun run build`.
+`mise run` (also available as `mise run bootstrap`) selects the exact Bun version, installs dependencies from the frozen lockfile, generates `CHANGELOG.md` from `changelog.json`, and builds qlock. Re-running it is safe. To perform those build steps directly, use `bun install --frozen-lockfile`, `bun run changelog:generate`, and `bun run build`.
 
 The shared `@codethread/cli-changelog` dependency is pinned to upstream commit `c457e0a28686ce6349ce0956b1375635d53148d8`, which provides the Markdown renderer. Source, CI and Homebrew builds use the same committed root lockfile.
 
@@ -131,7 +131,3 @@ Pure/injected tests exercise queue policy and CLI contracts; integration tests u
 ## License
 
 MIT. Extracted from [Hive](https://github.com/codethread/hive); this repository builds and runs independently.
-
-## Botlake Mail
-
-The repository lake enables direct Mail, registered identity links, and automatic live-agent delivery with five-minute post-stop resumption. Agents use `bl mail` and should inspect delivery status.
