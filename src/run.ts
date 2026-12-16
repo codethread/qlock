@@ -1,5 +1,5 @@
 import { EXIT, QlockError, advanceQueue, enqueue, finish, reserve, ticketById } from "./queue.ts";
-import type { QueueState, Ticket } from "./queue.ts";
+import type { FailureContext, QueueState, Ticket } from "./queue.ts";
 
 const POLL_MS = 1000;
 const PROGRESS_MS = 15_000;
@@ -113,13 +113,13 @@ export type Outcome =
 // eslint-disable-next-line max-statements
 export async function runRequest(request: Request, deps: Dependencies): Promise<Outcome> {
 	const { operation } = request;
-	let id: number | undefined = undefined;
+	const context: FailureContext = {};
 	if (operation.kind === "exec" && operation.ticket.kind === "existing") {
-		({ id } = operation.ticket);
+		context.ticket = operation.ticket.id;
 	}
-	let lock: string | undefined = undefined;
 	try {
-		lock = await deps.resolveLock(request.target);
+		const lock = await deps.resolveLock(request.target);
+		context.lock = lock;
 		const store = await deps.openQueue(lock);
 		try {
 			if (operation.kind === "status") {
@@ -128,11 +128,11 @@ export async function runRequest(request: Request, deps: Dependencies): Promise<
 			if (operation.ticket.kind === "new") {
 				const { urgent } = operation.ticket;
 				const queue = refresh(store, deps, (state) => enqueue(state, deps.cwd, urgent));
-				id = queue.nextId - FIRST_POSITION;
+				context.ticket = queue.nextId - FIRST_POSITION;
 			} else {
-				({ id } = operation.ticket);
+				context.ticket = operation.ticket.id;
 			}
-			const ticket = id;
+			const { ticket } = context;
 			await reserveTurn(store, deps, { ...operation, ticket });
 			try {
 				return { kind: "executed", code: await deps.execute(operation.command) };
@@ -144,11 +144,11 @@ export async function runRequest(request: Request, deps: Dependencies): Promise<
 		}
 	} catch (error) {
 		const failure = normalizeError(error);
-		if (lock !== undefined) {
-			failure.context.lock = lock;
+		if (context.lock !== undefined) {
+			failure.context.lock = context.lock;
 		}
-		if (id !== undefined) {
-			failure.context.ticket = id;
+		if (context.ticket !== undefined) {
+			failure.context.ticket = context.ticket;
 		}
 		throw failure;
 	}

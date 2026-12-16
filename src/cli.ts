@@ -288,12 +288,15 @@ function unresolvedTarget(
 	if (resolvedLock !== undefined) {
 		return undefined;
 	}
-	let target: TargetOptions | undefined = undefined;
+	const target: TargetOptions = {};
 	if (options.lock !== undefined) {
-		target = { lock: options.lock };
+		target.lock = options.lock;
 	}
 	if (options.mergeTarget !== undefined) {
-		target = { ...target, mergeTarget: options.mergeTarget };
+		target.mergeTarget = options.mergeTarget;
+	}
+	if (target.lock === undefined && target.mergeTarget === undefined) {
+		return undefined;
 	}
 	return target;
 }
