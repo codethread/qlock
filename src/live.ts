@@ -1,6 +1,7 @@
 import { Database, SQLiteError } from "bun:sqlite";
 import type { Dependencies, LockTarget, QueueStore } from "./run.ts";
 import { EXIT, QlockError, emptyQueue, parseQueue } from "./queue.ts";
+import type { ResourceRequest, ResourceResult } from "./resources.ts";
 // eslint-disable-next-line import/no-nodejs-modules -- Resolve caller-selected queue and database paths.
 import { isAbsolute, join, resolve } from "node:path";
 import type { QueueState } from "./queue.ts";
@@ -8,12 +9,13 @@ import type { QueueState } from "./queue.ts";
 import { homedir } from "node:os";
 // eslint-disable-next-line import/no-nodejs-modules -- Queue directory creation is a native filesystem boundary.
 import { mkdir } from "node:fs/promises";
+import { runResource } from "./resources.ts";
+import { waitForChild } from "./foreground.ts";
 import { z } from "zod";
 
 const BUSY_TIMEOUT_MS = 5000;
 const PROBE_SIGNAL = 0;
 const NONEMPTY = 1;
-const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const rowSchema = z.strictObject({ snapshot: z.string() });
 
 interface LockResolution {
@@ -25,8 +27,12 @@ interface LockResolution {
 	capture: typeof capture;
 }
 
-export function createLiveDependencies(): Dependencies {
+export function createLiveDependencies(): Dependencies & {
+	runResource: (request: ResourceRequest) => Promise<ResourceResult>;
+} {
+	const root = stateRoot(homedir(), process.env.XDG_STATE_HOME);
 	return {
+		runResource: (request) => runResource(join(root, "qlock", "resources.sqlite"), request),
 		resolveLock: (target) =>
 			resolveLock(target, {
 				home: homedir(),
@@ -116,14 +122,17 @@ export async function resolveLock(target: LockTarget, deps: LockResolution): Pro
 		.parse(first)
 		.slice(prefix.length);
 	const key = new Bun.CryptoHasher("sha256").update(`${canonical}\n${target.ref}\n`).digest("hex");
-	let { stateHome } = deps;
-	if (!stateHome || !isAbsolute(stateHome)) {
-		stateHome = join(deps.home, ".local", "state");
-	}
-	return join(stateHome, "hive", "qlock", `agent-merge-${key}.lock`);
+	return join(stateRoot(deps.home, deps.stateHome), "hive", "qlock", `agent-merge-${key}.lock`);
 }
 
 // --- Private functions ---
+
+function stateRoot(home: string, stateHome: string | undefined): string {
+	if (!stateHome || !isAbsolute(stateHome)) {
+		return join(home, ".local", "state");
+	}
+	return stateHome;
+}
 
 function isAlive(pid: number): boolean {
 	try {
@@ -137,19 +146,10 @@ function isAlive(pid: number): boolean {
 	}
 }
 
-async function executeChild(command: string[]): Promise<number> {
-	const child = Bun.spawn(command, { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
-	const forward = () => child.kill("SIGTERM");
-	for (const signal of SIGNALS) {
-		process.on(signal, forward);
-	}
-	try {
-		return await child.exited;
-	} finally {
-		for (const signal of SIGNALS) {
-			process.off(signal, forward);
-		}
-	}
+function executeChild(command: string[]): Promise<number> {
+	return waitForChild(
+		Bun.spawn(command, { stdin: "inherit", stdout: "inherit", stderr: "inherit" }),
+	);
 }
 
 async function capture(argv: string[]) {

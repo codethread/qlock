@@ -235,7 +235,6 @@ test.each(
 	[
 		["status", "--json", "--bad", "--lock", "/lock"],
 		["status", "--json", "--ticket", "1", "--lock", "/lock"],
-		["status", "--json"],
 		["status", "--json", "--lock", "/lock", "extra"],
 		["status", "--json", "--lock", " "],
 		["status", "--json", "--merge-target", "main", "--lock", "/lock"],

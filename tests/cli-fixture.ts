@@ -17,6 +17,9 @@ export function cliFixture(queue = emptyQueue(), skills = createStaticProvider([
 		closed: 0,
 	};
 	const deps: CliDependencies = {
+		runResource: () => {
+			throw new Error("Unexpected resource operation");
+		},
 		loadSkills: () => Promise.resolve(skills),
 		resolveLock: (target) => {
 			state.targets.push(target);

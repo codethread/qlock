@@ -1,6 +1,7 @@
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import type { Dependencies, Outcome, Request, TicketRequest } from "./run.ts";
 import { EXIT, QlockError, READY_WINDOW_MS } from "./queue.ts";
+import type { ResourceRequest, ResourceResult } from "./resources.ts";
 import {
 	changelogHistorySchema,
 	changelogQuerySchema,
@@ -8,6 +9,14 @@ import {
 	queryChangelog,
 	renderChangelog,
 } from "@codethread/cli-changelog";
+import {
+	describeGrant,
+	optionalName,
+	registerResources,
+	renderResource,
+	resourceCommand,
+	safe,
+} from "./resource-cli.ts";
 import { normalizeError, runRequest } from "./run.ts";
 import type { SkillProvider } from "skills-handler";
 import type { Ticket } from "./queue.ts";
@@ -22,23 +31,18 @@ const FOREVER = -1;
 const SECONDS = 1000;
 // eslint-disable-next-line unicorn/no-null -- The public queue contract uses null for the ordinary FIFO lane.
 const ORDINARY = null;
-const HELP = `
-Merge queue (instead of --lock; child merge target must match):
-  qlock exec --merge-target main -w 180 -- git merge --ff-only feature/example
-Storage paths and shared state root: qlock skills file command-queues references/merge-queues.md
-`;
 const EXEC_HELP = `
-Example: wait, timeout, resume
   qlock exec --lock /tmp/check.lock -w 180 -- bun run check
   # Queue wait timeout (-w, not command runtime): exit 75; stderr:
   qlock: Ticket 42 still queued (#2/2); resume with --ticket 42 before --
-  # Run again with the reported ID (here 42), same queue and command
   qlock exec --lock /tmp/check.lock -w 180 --ticket 42 -- bun run check
 --ticket keeps your place; omit it to join again.
 No background execution. Ready tickets expire after 30s.
 `;
 
 export interface CliDependencies extends Dependencies {
+	/** Named resources use their own database, not a legacy queue. */
+	runResource: (request: ResourceRequest) => Promise<ResourceResult>;
 	/** Load bundled instructions only when a skills command needs them. */
 	loadSkills: () => Promise<SkillProvider>;
 }
@@ -56,6 +60,12 @@ interface StatusOptions extends TargetOptions {
 }
 
 interface ExecOptions extends TargetOptions {
+	/** Named pool rather than a ticketed queue. */
+	resource?: string;
+	/** Named pool declaration. */
+	slots?: string;
+	/** Named command owner. */
+	owner?: string;
 	/** Whole seconds to wait; -1 waits forever. */
 	wait: number;
 	/** Exit status when the wait times out. */
@@ -70,11 +80,13 @@ interface ExecOptions extends TargetOptions {
 export async function runCli(argv: readonly string[], deps: CliDependencies): Promise<number> {
 	let exitCode: number = EXIT.success;
 	const program = createProgram(deps, async (request, json) => {
-		const result = await runRequest(request, deps);
+		const result = await dispatch(request, deps);
 		if (result.kind === "executed") {
 			exitCode = result.code;
-		} else {
+		} else if (result.kind === "status") {
 			writeResult(result, json, deps);
+		} else {
+			deps.stdout(renderResource(result, json));
 		}
 	});
 	let selected = program;
@@ -94,16 +106,26 @@ export async function runCli(argv: readonly string[], deps: CliDependencies): Pr
 
 // --- Private functions ---
 
+function dispatch(
+	request: Request | ResourceRequest,
+	deps: CliDependencies,
+): Promise<Outcome | ResourceResult> {
+	if ("target" in request) {
+		return runRequest(request, deps);
+	}
+	return deps.runResource(request);
+}
+
 function createProgram(
 	deps: CliDependencies,
-	action: (request: Request, json: boolean) => Promise<void>,
+	action: (request: Request | ResourceRequest, json: boolean) => Promise<void>,
 ): Command {
 	const program = new Command()
 		.name("qlock")
 		.version(version)
-		.description("Ticketed local command queues for agents and shells")
+		.description("Local ticketed queues and named resource pools")
 		.enablePositionalOptions()
-		.addHelpText("after", EXEC_HELP + HELP)
+		.addHelpText("after", EXEC_HELP)
 		.configureOutput({ writeOut: deps.stdout, writeErr: () => {} })
 		.exitOverride();
 
@@ -141,6 +163,16 @@ function createProgram(
 
 	queueCommand(program.command("exec"))
 		.description("Queue and run a command")
+		.addOption(
+			new Option("--resource <name>", "Named pool; timeout abandons the wait").conflicts([
+				"lock",
+				"mergeTarget",
+				"ticket",
+				"urgent",
+			]),
+		)
+		.option("--slots <count>", "Declare idle pool capacity")
+		.option("--owner <id>", "Pool owner (QLOCK_OWNER or exec:PID)")
 		.usage("[options] -- <command> [args...]")
 		.argument("<command>", "Executable to run", nonblank)
 		.argument("[args...]", "Arguments passed to the command")
@@ -170,6 +202,13 @@ Child exit codes pass through and can overlap these codes; use qlock's diagnosti
 		)
 		.action(async function exec(this: Command, command: string, args: string[]) {
 			const options = this.opts<ExecOptions>();
+			if (options.resource !== undefined) {
+				await action(resourceCommand(options, [command, ...args]), false);
+				return;
+			}
+			if (options.owner !== undefined || options.slots !== undefined) {
+				usage("--owner and --slots require --resource");
+			}
 			let ticket: TicketRequest = { kind: "new", urgent: options.urgent ?? ORDINARY };
 			if (options.ticket !== undefined) {
 				ticket = { kind: "existing", id: options.ticket };
@@ -188,12 +227,24 @@ Child exit codes pass through and can overlap these codes; use qlock's diagnosti
 				false,
 			);
 		});
+	registerResources(program, action);
 	queueCommand(program.command("status"))
-		.description("Inspect the running command and queue")
+		.description("Inspect named pools or a ticketed queue")
+		.argument("[name]", "Show only this named resource")
 		.option("--json", "One JSON result or error; put first")
-		.addHelpText("after", "\nExample:\n  qlock status --json --lock /tmp/check.lock\n")
-		.action(async function status(this: Command) {
+		.addHelpText(
+			"after",
+			"\nExamples:\n  qlock status --json simulator\n  qlock status --json --lock /tmp/check.lock\n",
+		)
+		.action(async function status(this: Command, name: string | undefined) {
 			const options = this.opts<StatusOptions>();
+			if (options.lock === undefined && options.mergeTarget === undefined) {
+				await action({ kind: "resources", name: optionalName(name) }, options.json === true);
+				return;
+			}
+			if (name !== undefined) {
+				usage("resource name conflicts with --lock or --merge-target");
+			}
 			await action(
 				{ target: lockTarget(options), operation: { kind: "status" } },
 				options.json === true,
@@ -208,11 +259,7 @@ function queueCommand(command: Command): Command {
 		.addOption(
 			new Option("--lock <path>", "Queue lock path").conflicts("mergeTarget").argParser(nonblank),
 		)
-		.option(
-			"--merge-target <branch>",
-			"Use a repository/branch queue instead of --lock; child merge target must match",
-			branchRef,
-		);
+		.option("--merge-target <branch>", "Merge queue; child target must match", branchRef);
 }
 
 function lockTarget(options: TargetOptions): Request["target"] {
@@ -220,7 +267,7 @@ function lockTarget(options: TargetOptions): Request["target"] {
 		return { kind: "merge", ref: options.mergeTarget };
 	}
 	if (options.lock === undefined) {
-		usage("provide --lock <path> or --merge-target <branch>");
+		usage("provide --lock <path>, --merge-target <branch> or --resource <name>");
 	}
 	return { kind: "path", path: options.lock };
 }
@@ -255,6 +302,7 @@ function branchRef(value: string): string {
 	return `refs/heads/${value}`;
 }
 
+// eslint-disable-next-line max-statements -- Keep the single JSON and text failure boundary together.
 function reportFailure(error: unknown, options: StatusOptions, deps: Dependencies): number {
 	if (error instanceof CommanderError && error.exitCode === EXIT.success) {
 		return EXIT.success;
@@ -275,7 +323,13 @@ function reportFailure(error: unknown, options: StatusOptions, deps: Dependencie
 			})}\n`,
 		);
 	} else {
-		deps.stderr(`qlock: ${failure.message}\n`);
+		deps.stderr(`qlock: ${safe(failure.message)}\n`);
+		for (const holder of failure.context.holders ?? []) {
+			deps.stderr(`holder ${describeGrant(holder)}\n`);
+		}
+		if (failure.context.displacedBy) {
+			deps.stderr(`displaced by ${safe(JSON.stringify(failure.context.displacedBy))}\n`);
+		}
 	}
 	return failure.exitCode;
 }

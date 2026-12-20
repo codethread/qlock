@@ -1,3 +1,4 @@
+import type { Grant, Takeover } from "./resource-store.ts";
 import { z } from "zod";
 
 export const READY_WINDOW_MS = 30_000;
@@ -74,6 +75,10 @@ export interface QueueState {
 }
 
 export interface FailureContext {
+	/** Exact claims observed by a failed resource request. */
+	holders?: Grant[];
+	/** Successor recorded when a stale claim was taken. */
+	displacedBy?: Takeover["displacedBy"] | undefined;
 	/** Resolved lock when available. */
 	lock?: string;
 	/** Ticket retained by a failed or timed-out operation. */
@@ -92,7 +97,13 @@ export type FailureReason =
 	| "timed_out"
 	| "execution_failed"
 	| "repository_lookup_failed"
-	| "queue_busy";
+	| "queue_busy"
+	| "unsupported_schema"
+	| "capacity_mismatch"
+	| "already_held"
+	| "resource_full"
+	| "not_owner"
+	| "stale_token";
 
 export class QlockError extends Error {
 	/** Stable machine-readable failure discriminator. */
