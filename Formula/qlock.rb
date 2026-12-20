@@ -4,8 +4,8 @@
 class Qlock < Formula
   desc "Ticketed local command queues for agents and shells"
   homepage "https://github.com/codethread/qlock"
-  url "https://github.com/codethread/qlock/archive/refs/tags/v0.9.1.tar.gz"
-  sha256 "bbc1c8373bfa8e3e6b23b2200fc21831176ebb618d4d383b93aefc8277f6adde"
+  url "https://github.com/codethread/qlock/archive/refs/tags/v0.11.0.tar.gz"
+  sha256 "1c955242a9f5377444875bad0179e7f9319982b9dc22763c9c11d51816eacfac"
   license "MIT"
 
   depends_on "bun" => :build
@@ -26,6 +26,13 @@ class Qlock < Formula
     assert_equal "success", shell_output("#{bin}/qlock exec -w 0 --lock #{testpath}/queue.lock -- printf success")
     assert_match "command-queues", shell_output("#{bin}/qlock skills list")
     assert_match "# Merge queues", shell_output("#{bin}/qlock skills file command-queues references/merge-queues.md")
+    ENV["XDG_STATE_HOME"] = testpath.to_s
+    held = JSON.parse(shell_output("#{bin}/qlock hold sample --owner test --reason smoke --json"))
+    assert_equal "held", held.fetch("phase")
+    token = held.fetch("token")
+    system bin/"qlock", "release", "sample", "--owner", "test", "--token", token
+    pool = JSON.parse(shell_output("#{bin}/qlock status sample --json"))
+    assert_empty pool.fetch("resources").first.fetch("grants")
     system "git", "init", "-b", "main"
     merge = JSON.parse(shell_output("#{bin}/qlock status --json --merge-target main"))
     assert_equal true, merge.fetch("ok")
