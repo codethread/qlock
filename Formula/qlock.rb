@@ -8,7 +8,7 @@ class Qlock < Formula
   sha256 "1c955242a9f5377444875bad0179e7f9319982b9dc22763c9c11d51816eacfac"
   license "MIT"
 
-  depends_on "bun" => :build
+  depends_on "oven-sh/bun/bun" => :build
   depends_on "git"
 
   def install
