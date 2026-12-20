@@ -2,6 +2,17 @@
 
 All notable changes to qlock are documented in this file.
 
+## 0.11.0
+
+### Changes
+
+- Hold a named resource across commands and recover it from a missing owner (9b16b30)
+
+  Use `qlock hold` to reserve one of several local slots. Foreground commands can join the same queue with `exec --resource`. Report progress with `report` and inspect owners, waiters and recent takeovers with `status`. To recover an abandoned slot, use `take --expect` with its current token, reconcile the resource, then `activate` the new token. Taking a slot does not stop the old process.
+
+  - **Breaking:** Bare \`qlock status\` lists named resources. It previously exited with a usage error. Existing \`--lock\` and \`--merge-target\` queues keep their own storage and behavior.
+  - **Adoption (optional):** Upgrade every participant and check that \`qlock status --json\` shows the same database path. Save the original grant token and pass it with the owner to release the slot. Session grants persist until released or taken over.
+
 ## 0.10.2
 
 ### Changes

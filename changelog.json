@@ -1,5 +1,24 @@
 [
 	{
+		"version": "0.11.0",
+		"changes": [
+			{
+				"commit": "9b16b305849c2885f6f85c205685b4c110e01032",
+				"summary": "Hold a named resource across commands and recover it from a missing owner",
+				"body": "Use `qlock hold` to reserve one of several local slots. Foreground commands can join the same queue with `exec --resource`. Report progress with `report` and inspect owners, waiters and recent takeovers with `status`. To recover an abandoned slot, use `take --expect` with its current token, reconcile the resource, then `activate` the new token. Taking a slot does not stop the old process.",
+				"breaking": [
+					"Bare `qlock status` lists named resources. It previously exited with a usage error. Existing `--lock` and `--merge-target` queues keep their own storage and behavior."
+				],
+				"adoption": [
+					{
+						"requirement": "optional",
+						"text": "Upgrade every participant and check that `qlock status --json` shows the same database path. Save the original grant token and pass it with the owner to release the slot. Session grants persist until released or taken over."
+					}
+				]
+			}
+		]
+	},
+	{
 		"version": "0.10.2",
 		"changes": [
 			{
